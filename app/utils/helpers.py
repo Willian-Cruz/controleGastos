@@ -1,70 +1,42 @@
-import os
-VALID_TRANSACTION_TYPES = ["entrada", "saida"]
+from decimal import Decimal, InvalidOperation
 
-VALID_CATEGORIES = [
-    "Alimentacao",
-    "Transporte",
-    "Saude",
-    "Educacao",
-    "Lazer",
-    "Trabalho",
-    "Outros"
-]
 
-def validacaoTipoTransacao(tipoTransacao):
+CATEGORIAS = {
+    "Alimentacao": "Alimentação",
+    "Transporte": "Transporte",
+    "Saude": "Saúde",
+    "Educacao": "Educação",
+    "Lazer": "Lazer",
+    "Trabalho": "Trabalho",
+    "Outros": "Outros",
+}
 
-    if tipoTransacao not in VALID_TRANSACTION_TYPES:
-        raise ValueError(f"Tipo inválido. Use apenas {VALID_TRANSACTION_TYPES}")
-    
-def validacaoValor(valor):
-    if valor <= 0:
-        raise ValueError("O valor deve ser maior que zero")
-    
-def validacaoCategoria(categoria):
+TIPOS = {
+    "saida": "Despesa",
+    "entrada": "Receita",
+}
 
-    if categoria not in VALID_CATEGORIES:
-        raise ValueError(f"Categoria inválida! Categorias permitidas:{VALID_CATEGORIES}")
-    
-def validacaoDescricao(descricao):
-    if not descricao.strip():
-        raise ValueError("Descrição não pode ser vazia.")
-    
-def validaFloat(mensagem):
-    
-    while True:
-        
-        try:
-            
-            valor = input(mensagem)
-            valor = valor.replace(",", ".")
-            return float(valor)
-        
-        except:
-    
-            print("Digite um número válido.")
 
-def validaInteiro(mensagem):
+def converter_valor(valor) -> Decimal:
+    try:
+        convertido = Decimal(str(valor)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError) as error:
+        raise ValueError("Informe um valor válido.") from error
 
-    while True:
+    if not convertido.is_finite() or convertido <= 0:
+        raise ValueError("O valor deve ser maior que zero.")
+    return convertido
 
-        try:
 
-            return int(input(mensagem))
+def formatar_brl(valor) -> str:
+    numero = Decimal(str(valor or 0)).quantize(Decimal("0.01"))
+    formatado = f"{numero:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {formatado}"
 
-        except ValueError:
 
-            print("Digite um número inteiro válido.")
+def rotulo_categoria(categoria: str) -> str:
+    return CATEGORIAS.get(categoria, categoria)
 
-def mostrarCategorias():
-    
-    print("\nCategorias disponíveis:\n")
 
-    for categoria in VALID_CATEGORIES:
-        print(f"- {categoria}")
-
-def pausa():
-    
-    input("\nPressione ENTER para continuar...")
-
-def limpar_tela():
-    os.system("cls")
+def rotulo_tipo(tipo: str) -> str:
+    return TIPOS.get(tipo, tipo)

@@ -1,90 +1,53 @@
-from app.database.connection import get_connection
-from app.services.transaction_services import add_transaction, list_transaction, update_transaction, delete_transaction
-from app.utils.helpers import limpar_tela, validaFloat, validaInteiro, mostrarCategorias, pausa
+import logging
 
-def initialize_database():
-    conn = get_connection()
+import streamlit as st
 
-    with open("./app/database/schema.sql", "r") as file:
-        schema = file.read()
-
-    conn.executescript(schema)
-    
-    conn.close()
-
-    print("Banco inicializado com sucesso!")
-
-def menu():
-    print("""
-        ==== FINTRACK ====
-        1 - Adicionar uma transação
-        2 - Listar transações
-        3 - Atualizar uma transação
-        4 - Remover uma trasação
-        0 - Sair
-    """)
+from app.database.connection import initialize_database
+from app.ui import render_dashboard, render_reports, render_transactions
 
 
-def main():
-    
-    while True:
-        
-        limpar_tela()
-        menu()
-        
-        opcao = input("\nEscolha uma das opções: ").strip()
+logging.basicConfig(level=logging.INFO)
 
-        if opcao == "1":
-            
-            descricao = input("Descrição: ")
-            valor = validaFloat("Valor: ")
-            tipo = input("Tipo (entrada/saida): ")
-            mostrarCategorias()
-            categoria = input("\nCategoria: ")
+st.set_page_config(
+    page_title="FinTrack",
+    page_icon="💰",
+    layout="wide",
+)
 
-            try:
-                add_transaction(descricao, valor, tipo, categoria)
-            
-            except ValueError as error:
-                print(f"Erro: {error}")
+try:
+    initialize_database()
+except Exception:
+    logging.exception("Falha ao inicializar o banco PostgreSQL.")
+    st.error(
+        "Não foi possível conectar ao PostgreSQL. "
+        "Confira DATABASE_URL e as permissões configuradas."
+    )
+    st.stop()
 
-            pausa()
+profiles = {
+    "Usuário 1": "profile_1",
+    "Usuário 2": "profile_2",
+}
 
-        elif opcao == "2":
-            transacoes = list_transaction()
+st.title("FinTrack")
 
-            for transacao in transacoes:
-                print(f"""
-            ID: {transacao[0]}
-            Descrição: {transacao[1]}
-            Valor: R${transacao[2]}
-            Tipo: {transacao[3]}
-            Categoria: {transacao[4]}
-            Data: {transacao[5]}                    
-                    """)
-            pausa()
+with st.sidebar:
+    st.title("FinTrack")
+    profile_name = st.selectbox("Perfil", options=list(profiles))
+    st.caption(
+        "Sem autenticação: o seletor separa os lançamentos, "
+        "mas não protege o acesso."
+    )
+    page = st.radio(
+        "Navegação",
+        options=["Visão geral", "Lançamentos", "Relatórios"],
+    )
 
-        elif opcao == "3":
-            
-            id_transacao = validaInteiro("ID da transação: ")
-            nova_descricao = input("Nova descrição: ")
-            update_transaction(id_transacao, nova_descricao)
-            pausa()
+profile_id = profiles[profile_name]
 
-        elif opcao == "4":
-            id_transacao = validaInteiro("ID da transação: ")
-            delete_transaction(id_transacao)
-            pausa()
-            
-        elif opcao == "0":
-            print("Saindo do sistema..")
-            pausa()
-            break
-
-        else:
-            print("Opção inválida!")
-            pausa()
-
-
-if __name__ == "__main__":
-    main()
+if page == "Visão geral":
+    render_dashboard(profile_id)
+elif page == "Lançamentos":
+    render_transactions(profile_id)
+else:
+    render_reports(profile_id)
