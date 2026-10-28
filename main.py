@@ -2,8 +2,10 @@ import logging
 
 import streamlit as st
 
+from app.auth_ui import render_login, render_password_change
 from app.database.connection import initialize_database
 from app.ui import render_dashboard, render_reports, render_transactions
+from app.user_admin_ui import render_user_management
 
 
 logging.basicConfig(level=logging.INFO)
@@ -24,30 +26,38 @@ except Exception:
     )
     st.stop()
 
-profiles = {
-    "Usuário 1": "profile_1",
-    "Usuário 2": "profile_2",
-}
+user = st.session_state.get("auth_user")
+if user is None:
+    render_login()
+    st.stop()
+
+if user.get("must_change_password"):
+    st.title("FinTrack")
+    render_password_change(user, forced=True)
+    st.stop()
+
+pages = ["Visão geral", "Lançamentos", "Relatórios", "Minha conta"]
+if user["role"] == "admin":
+    pages.append("Usuários")
 
 st.title("FinTrack")
 
 with st.sidebar:
     st.title("FinTrack")
-    profile_name = st.selectbox("Perfil", options=list(profiles))
-    st.caption(
-        "Sem autenticação: o seletor separa os lançamentos, "
-        "mas não protege o acesso."
-    )
-    page = st.radio(
-        "Navegação",
-        options=["Visão geral", "Lançamentos", "Relatórios"],
-    )
-
-profile_id = profiles[profile_name]
+    role_label = "Administrador" if user["role"] == "admin" else "Usuário comum"
+    st.caption(f"{user['display_name']} · {role_label}")
+    page = st.radio("Navegação", options=pages)
+    if st.button("Sair", use_container_width=True):
+        st.session_state.pop("auth_user", None)
+        st.rerun()
 
 if page == "Visão geral":
-    render_dashboard(profile_id)
+    render_dashboard(user)
 elif page == "Lançamentos":
-    render_transactions(profile_id)
+    render_transactions(user)
+elif page == "Relatórios":
+    render_reports(user)
+elif page == "Minha conta":
+    render_password_change(user)
 else:
-    render_reports(profile_id)
+    render_user_management(user)

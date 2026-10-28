@@ -1,84 +1,83 @@
 # FinTrack — controle de gastos
 
-Aplicação Streamlit para dois perfis de gastos separados, com persistência no PostgreSQL e relatórios por período e categoria.
+Aplicação Streamlit para registrar receitas e despesas em PostgreSQL, consultar relatórios e administrar duas contas: um Administrador e um Usuário comum.
 
-## Funcionalidades
+## Permissões
 
-- Cadastro, edição e exclusão de receitas e despesas.
-- Perfil selecionável para manter os lançamentos separados.
-- Dashboard com receitas, despesas, saldo, gastos por categoria e movimento mensal.
-- Relatório filtrado por período com exportação CSV.
-- Valores armazenados em NUMERIC(12, 2).
-- Row-Level Security no PostgreSQL, usando o perfil selecionado como escopo das consultas.
-
-O seletor de perfil não é autenticação. Qualquer pessoa que consiga abrir o app poderá selecionar os dois perfis. Não publique o app para acesso externo até adicionar login.
-
-## Estrutura
-
-- main.py: entrada do Streamlit e seleção do perfil.
-- app/database/: modelos SQLAlchemy, conexão, esquema e política RLS.
-- app/services/transaction_services.py: validação e operações de dados.
-- app/ui.py: formulário, consultas e relatórios.
-- scripts/create_database.sql: criação do banco vazio.
-- scripts/init_db.py: criação da tabela e política RLS.
-- scripts/check_db.py: teste rápido de conexão e esquema.
-- tests/test_database.py: testes unitários e de integração PostgreSQL.
+- **Administrador:** consulta, inclui, edita e exclui lançamentos de todas as contas; cadastra o usuário comum; redefine a senha e desbloqueia a conta.
+- **Usuário comum:** consulta apenas os próprios lançamentos e relatórios. Não pode incluir, editar ou excluir dados financeiros.
+- O acesso às linhas também é aplicado pelo Row-Level Security (RLS) do PostgreSQL.
+- Após três senhas incorretas consecutivas, a conta é bloqueada. O administrador pode redefinir a senha e desbloquear uma conta comum.
+- Toda senha é armazenada com hash PBKDF2. Novas contas precisam trocar a senha no primeiro acesso.
 
 ## Preparar o PostgreSQL
 
-1. Instale PostgreSQL localmente ou crie um banco em um provedor gerenciado.
-2. Para criar o banco local, conecte-se ao banco administrativo postgres e execute:
+Instale PostgreSQL localmente ou crie um banco em um provedor gerenciado. Para criar o banco local, execute na raiz do projeto:
 
-       psql -U postgres -d postgres -f scripts/create_database.sql
+```bash
+psql -U postgres -d postgres -f scripts/create_database.sql
+```
 
-3. Defina a variável de ambiente com a URL do banco. Exemplo no PowerShell:
+Configure a conexão em `.streamlit/secrets.toml`:
 
-       $env:DATABASE_URL = "postgresql+psycopg://fintrack_app:senha@localhost:5432/controle_gastos"
+```toml
+[database]
+url = "postgresql+psycopg://USUARIO:SENHA@localhost:5432/controle_gastos"
+```
 
-   Exemplo no Git Bash:
+Também é possível definir `DATABASE_URL` no ambiente. No Git Bash:
 
-       export DATABASE_URL="postgresql+psycopg://fintrack_app:senha@localhost:5432/controle_gastos"
+```bash
+export DATABASE_URL='postgresql+psycopg://USUARIO:SENHA@localhost:5432/controle_gastos'
+```
 
-4. Inicialize tabela e Row-Level Security:
+Se a senha tiver caracteres reservados em URL, codifique-os. Por exemplo, `@` vira `%40`.
 
-       python scripts/init_db.py
+Inicialize o esquema e confira a conexão:
 
-5. Confira a conexão:
+```bash
+python scripts/init_db.py
+python scripts/check_db.py
+```
 
-       python scripts/check_db.py
+Os scripts leem `DATABASE_URL` primeiro e usam `.streamlit/secrets.toml` como alternativa. O primeiro administrador criado é `admin`, com senha inicial `admin123`; a aplicação exige a troca dessa senha no primeiro acesso. Para escolher outra senha inicial, defina `ADMIN_INITIAL_PASSWORD` antes da primeira inicialização. A senha do administrador não é alterada em inicializações posteriores.
 
-A conta PostgreSQL precisa criar a tabela e configurar RLS. Use uma conta sem SUPERUSER e sem BYPASSRLS.
+Não disponibilize a aplicação publicamente antes de concluir a troca da senha inicial. `admin123` é uma credencial conhecida.
 
-## Executar o app
+O usuário PostgreSQL da aplicação precisa criar tabelas, configurar RLS e adicionar políticas durante a inicialização. Use uma conta sem SUPERUSER e sem BYPASSRLS.
 
-1. Instale Python 3.11 ou superior.
-2. Crie e ative um ambiente virtual:
+## Executar a aplicação
 
-       py -m venv .venv
-       .\.venv\Scripts\Activate.ps1
+Com Python 3.11 ou superior:
 
-3. Instale as dependências:
+```bash
+python -m venv .venv
+source .venv/Scripts/activate  # Git Bash no Windows
+python -m pip install -r requirements.txt
+streamlit run main.py
+```
 
-       python -m pip install -r requirements.txt
-       python -m pip install -r requirements-dev.txt
+No primeiro acesso, entre com `admin` e a senha inicial. Depois da troca obrigatória, abra **Usuários** para cadastrar a conta comum. A senha temporária definida no cadastro também deve ser trocada no primeiro login.
 
-4. Copie .streamlit/secrets.toml.example para .streamlit/secrets.toml e configure database.url, caso prefira usar secrets em vez de DATABASE_URL.
-5. Inicie a aplicação:
+Se o administrador ficar bloqueado ou perder a senha, redefina-a pelo terminal:
 
-       streamlit run main.py
+```bash
+python scripts/reset_admin.py
+```
 
-## Executar testes
+O comando solicita a nova senha sem exibi-la. Se a conta comum for bloqueada, o administrador pode redefinir a senha na página **Usuários**.
 
-Com DATABASE_URL configurada e o esquema inicializado:
+## Testes
 
-       pytest -q
+Instale as dependências de desenvolvimento e execute os testes:
 
-Os testes de URL executam sem banco. Os testes de conexão e tabela são ignorados quando DATABASE_URL não está definida; quando ela está definida, qualquer falha de conexão ou de esquema aparece como falha de teste.
+```bash
+python -m pip install -r requirements-dev.txt
+pytest -q
+```
 
-## Dados e segurança
+Os testes de senha e limite de tentativas não precisam do PostgreSQL. Os testes de conexão, tabelas e política RLS usam `DATABASE_URL` ou `.streamlit/secrets.toml` e exigem que o banco esteja inicializado.
 
-Cada lançamento guarda um identificador de perfil (profile_1 ou profile_2). Todas as operações filtram por esse identificador, e o PostgreSQL aplica RLS usando a variável de sessão app.user_id.
+## Migração de dados anteriores
 
-Como não há autenticação nesta versão, essa separação organiza os dados e não impede que uma pessoa escolha o outro perfil. Adicione autenticação antes de disponibilizar o app publicamente.
-
-O projeto usa PostgreSQL. Não encontrei um arquivo despesas.db na raiz; nenhum dado SQLite foi migrado.
+Na primeira inicialização, lançamentos antigos do perfil `profile_1` passam para `admin`; os de `profile_2` passam para uma conta comum `usuario`, criada bloqueada. O administrador pode definir uma senha e desbloquear essa conta na página **Usuários**. Outros perfis legados são mantidos em contas bloqueadas para que os dados não sejam perdidos.

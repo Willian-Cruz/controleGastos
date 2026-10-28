@@ -6,22 +6,19 @@ def apply_row_level_security(engine: Engine) -> None:
         connection.exec_driver_sql("ALTER TABLE transacoes ENABLE ROW LEVEL SECURITY")
         connection.exec_driver_sql("ALTER TABLE transacoes FORCE ROW LEVEL SECURITY")
         connection.exec_driver_sql(
+            "DROP POLICY IF EXISTS transacoes_por_usuario ON transacoes"
+        )
+        connection.exec_driver_sql(
             """
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1
-                    FROM pg_policies
-                    WHERE schemaname = current_schema()
-                      AND tablename = 'transacoes'
-                      AND policyname = 'transacoes_por_usuario'
-                ) THEN
-                    CREATE POLICY transacoes_por_usuario
-                    ON transacoes
-                    USING (user_id = current_setting('app.user_id', true))
-                    WITH CHECK (user_id = current_setting('app.user_id', true));
-                END IF;
-            END
-            $$;
+            CREATE POLICY transacoes_por_usuario
+            ON transacoes
+            USING (
+                current_setting('app.user_role', true) = 'admin'
+                OR user_id = current_setting('app.user_id', true)
+            )
+            WITH CHECK (
+                current_setting('app.user_role', true) = 'admin'
+                OR user_id = current_setting('app.user_id', true)
+            )
             """
         )

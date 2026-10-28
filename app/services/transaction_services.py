@@ -8,6 +8,23 @@ from app.database.models import Transacao
 from app.utils.helpers import CATEGORIAS, TIPOS, converter_valor
 
 
+def _validate_user(user: dict) -> tuple[str, str]:
+    if not isinstance(user, dict):
+        raise PermissionError("É necessário entrar na conta.")
+    username = str(user.get("username", "")).strip()
+    role = user.get("role")
+    if not username or role not in {"admin", "user"}:
+        raise PermissionError("A conta ou o papel de acesso é inválido.")
+    return username, role
+
+
+def _require_admin(user: dict) -> tuple[str, str]:
+    identity = _validate_user(user)
+    if identity[1] != "admin":
+        raise PermissionError("Somente o Administrador pode alterar lançamentos.")
+    return identity
+
+
 def _validar_dados(descricao, valor, tipo, categoria, data_transacao):
     descricao = str(descricao).strip()
     if not descricao:
@@ -23,19 +40,29 @@ def _validar_dados(descricao, valor, tipo, categoria, data_transacao):
     return descricao, converter_valor(valor)
 
 
-def add_transaction(user_id, descricao, valor, tipo, categoria, data_transacao):
+def add_transaction(
+    user,
+    descricao,
+    valor,
+    tipo,
+    categoria,
+    data_transacao,
+    owner_username=None,
+):
+    username, role = _require_admin(user)
     descricao, valor = _validar_dados(
         descricao, valor, tipo, categoria, data_transacao
     )
+    owner_username = str(owner_username or username).strip().lower()
     transacao = Transacao(
-        user_id=user_id,
+        user_id=owner_username,
         descricao=descricao,
         valor=valor,
         tipo=tipo,
         categoria=categoria,
         data_transacao=data_transacao,
     )
-    with user_session(user_id) as session:
+    with user_session(username, role) as session:
         session.add(transacao)
         session.flush()
         transaction_id = transacao.id
@@ -43,14 +70,17 @@ def add_transaction(user_id, descricao, valor, tipo, categoria, data_transacao):
 
 
 def list_transactions(
-    user_id,
+    user,
     date_from=None,
     date_to=None,
     tipo=None,
     categoria=None,
     limit=500,
 ):
-    statement = select(Transacao).where(Transacao.user_id == user_id)
+    username, role = _validate_user(user)
+    statement = select(Transacao)
+    if role != "admin":
+        statement = statement.where(Transacao.user_id == username)
     if date_from is not None:
         statement = statement.where(Transacao.data_transacao >= date_from)
     if date_to is not None:
@@ -67,28 +97,27 @@ def list_transactions(
     if limit is not None:
         statement = statement.limit(limit)
 
-    with user_session(user_id) as session:
+    with user_session(username, role) as session:
         return list(session.scalars(statement).all())
 
 
 def update_transaction(
-    user_id,
+    user,
     transaction_id,
     descricao,
     valor,
     tipo,
     categoria,
     data_transacao,
+    owner_username=None,
 ):
+    username, role = _require_admin(user)
     descricao, valor = _validar_dados(
         descricao, valor, tipo, categoria, data_transacao
     )
-    with user_session(user_id) as session:
+    with user_session(username, role) as session:
         transacao = session.scalar(
-            select(Transacao).where(
-                Transacao.id == transaction_id,
-                Transacao.user_id == user_id,
-            )
+            select(Transacao).where(Transacao.id == transaction_id)
         )
         if transacao is None:
             return False
@@ -97,16 +126,16 @@ def update_transaction(
         transacao.tipo = tipo
         transacao.categoria = categoria
         transacao.data_transacao = data_transacao
+        if owner_username:
+            transacao.user_id = str(owner_username).strip().lower()
     return True
 
 
-def delete_transaction(user_id, transaction_id):
-    with user_session(user_id) as session:
+def delete_transaction(user, transaction_id):
+    username, role = _require_admin(user)
+    with user_session(username, role) as session:
         transacao = session.scalar(
-            select(Transacao).where(
-                Transacao.id == transaction_id,
-                Transacao.user_id == user_id,
-            )
+            select(Transacao).where(Transacao.id == transaction_id)
         )
         if transacao is None:
             return False
@@ -114,7 +143,8 @@ def delete_transaction(user_id, transaction_id):
     return True
 
 
-def get_summary(user_id, date_from, date_to) -> dict[str, Decimal]:
+def get_summary(user, date_from, date_to) -> dict[str, Decimal]:
+    username, role = _validate_user(user)
     receitas_expr = func.coalesce(
         func.sum(
             case(
@@ -137,12 +167,13 @@ def get_summary(user_id, date_from, date_to) -> dict[str, Decimal]:
         receitas_expr.label("receitas"),
         despesas_expr.label("despesas"),
     ).where(
-        Transacao.user_id == user_id,
         Transacao.data_transacao >= date_from,
         Transacao.data_transacao <= date_to,
     )
+    if role != "admin":
+        statement = statement.where(Transacao.user_id == username)
 
-    with user_session(user_id) as session:
+    with user_session(username, role) as session:
         row = session.execute(statement).one()
 
     receitas = Decimal(row.receitas or 0)
@@ -154,11 +185,11 @@ def get_summary(user_id, date_from, date_to) -> dict[str, Decimal]:
     }
 
 
-def get_expenses_by_category(user_id, date_from, date_to):
+def get_expenses_by_category(user, date_from, date_to):
+    username, role = _validate_user(user)
     statement = (
         select(Transacao.categoria, func.sum(Transacao.valor).label("total"))
         .where(
-            Transacao.user_id == user_id,
             Transacao.tipo == "saida",
             Transacao.data_transacao >= date_from,
             Transacao.data_transacao <= date_to,
@@ -166,12 +197,15 @@ def get_expenses_by_category(user_id, date_from, date_to):
         .group_by(Transacao.categoria)
         .order_by(func.sum(Transacao.valor).desc())
     )
-    with user_session(user_id) as session:
+    if role != "admin":
+        statement = statement.where(Transacao.user_id == username)
+    with user_session(username, role) as session:
         rows = session.execute(statement).all()
     return [(categoria, Decimal(total)) for categoria, total in rows]
 
 
-def get_monthly_totals(user_id, date_from, date_to):
+def get_monthly_totals(user, date_from, date_to):
+    username, role = _validate_user(user)
     year_expr = extract("year", Transacao.data_transacao)
     month_expr = extract("month", Transacao.data_transacao)
     statement = (
@@ -198,14 +232,15 @@ def get_monthly_totals(user_id, date_from, date_to):
             ).label("despesas"),
         )
         .where(
-            Transacao.user_id == user_id,
             Transacao.data_transacao >= date_from,
             Transacao.data_transacao <= date_to,
         )
         .group_by(year_expr, month_expr)
         .order_by(year_expr, month_expr)
     )
-    with user_session(user_id) as session:
+    if role != "admin":
+        statement = statement.where(Transacao.user_id == username)
+    with user_session(username, role) as session:
         rows = session.execute(statement).all()
 
     return [
