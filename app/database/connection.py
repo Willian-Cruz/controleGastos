@@ -9,8 +9,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.database.bootstrap import initialize_schema
-
 
 def normalize_database_url(url: str) -> str:
     url = url.strip()
@@ -62,15 +60,39 @@ def get_session_factory(database_url: str):
     )
 
 
-@st.cache_resource(show_spinner=False)
-def _initialize_database(database_url: str) -> bool:
-    engine = get_engine(database_url)
-    initialize_schema(engine)
-    return True
+def check_database_ready() -> None:
+    """Verify connectivity and schema without changing the database."""
+    engine = get_engine(get_database_url())
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1")).scalar_one()
+        tables_ready = connection.execute(
+            text(
+                "SELECT to_regclass('public.usuarios') IS NOT NULL "
+                "AND to_regclass('public.transacoes') IS NOT NULL"
+            )
+        ).scalar_one()
+        if not tables_ready:
+            raise RuntimeError(
+                "O esquema ainda não foi criado. Execute python scripts/init_db.py "
+                "com a conexão administrativa do banco."
+            )
 
-
-def initialize_database() -> None:
-    _initialize_database(get_database_url())
+        rls_ready = connection.execute(
+            text(
+                "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+                "AND EXISTS (SELECT 1 FROM pg_policies p "
+                "WHERE p.schemaname = 'public' "
+                "AND p.tablename = 'transacoes' "
+                "AND p.policyname = 'transacoes_por_usuario') "
+                "FROM pg_class c "
+                "WHERE c.oid = to_regclass('public.transacoes')"
+            )
+        ).scalar_one_or_none()
+        if not rls_ready:
+            raise RuntimeError(
+                "A política de segurança do banco não está pronta. "
+                "Execute python scripts/init_db.py com a conexão administrativa."
+            )
 
 
 @contextmanager

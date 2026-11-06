@@ -3,7 +3,7 @@ import logging
 import streamlit as st
 
 from app.auth_ui import render_login, render_password_change
-from app.database.connection import initialize_database
+from app.database.connection import check_database_ready
 from app.ui import render_dashboard, render_reports, render_transactions
 from app.user_admin_ui import render_user_management
 
@@ -17,12 +17,13 @@ st.set_page_config(
 )
 
 try:
-    initialize_database()
+    check_database_ready()
 except Exception:
-    logging.exception("Falha ao inicializar o banco PostgreSQL.")
+    logging.exception("Falha ao verificar a conexão ou o esquema PostgreSQL.")
     st.error(
-        "Não foi possível conectar ao PostgreSQL. "
-        "Confira DATABASE_URL e as permissões configuradas."
+        "Não foi possível usar o PostgreSQL. Confira a URL em DATABASE_URL "
+        "ou nos Secrets. Se o banco ainda não foi preparado, execute "
+        "python scripts/init_db.py com a conexão administrativa."
     )
     st.stop()
 
