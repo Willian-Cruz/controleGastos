@@ -1,5 +1,6 @@
 -- Execute este arquivo conectado como o proprietario usado para migracoes.
--- Primeiro crie a role "fintrack_app" no painel do Neon e defina a senha por la.
+-- Crie fintrack_app pelo SQL Editor: CREATE ROLE fintrack_app LOGIN;
+-- Evite criar a role pelo painel/API do Neon, que pode herdar neon_superuser.
 -- Esta role e usada pelo Streamlit; nao use a URL administrativa no app hospedado.
 
 DO $$

@@ -104,7 +104,7 @@ Copie `.streamlit/secrets.toml.example` para `.streamlit/secrets.toml` e configu
 url = "postgresql+psycopg://USUARIO:SENHA_CODIFICADA@localhost:5432/controle_gastos"
 ```
 
-O arquivo `.streamlit/secrets.toml` é local e está ignorado pelo Git. Não o adicione ao repositório. A URL pode ser configurada pela variável de ambiente `DATABASE_URL`, que tem precedência sobre o arquivo.
+O arquivo `.streamlit/secrets.toml` é local e está ignorado pelo Git. Não o adicione ao repositório. Para executar o app, use nele a URL pooled da role `fintrack_app`. A variável de ambiente `DATABASE_URL` tem precedência sobre o arquivo e deve ser usada temporariamente com a conexão administrativa ao aplicar migrações.
 
 Git Bash:
 
@@ -125,17 +125,21 @@ Se a senha tiver caracteres reservados em URL, codifique-os; por exemplo, `@` vi
 Execute a inicialização manualmente, usando a conexão administrativa do banco. Em produção, não coloque essa URL administrativa nos Secrets do Streamlit.
 
 ```bash
-# Configure uma senha temporaria forte para o primeiro acesso.
+# URL direta da role proprietária: use somente durante a migração local.
+export DATABASE_URL='postgresql+psycopg://ADMIN:SENHA_CODIFICADA@HOST_DIRETO/controle_gastos?sslmode=require'
 export ADMIN_INITIAL_PASSWORD='defina-uma-senha-forte-aqui'
 python scripts/init_db.py
+unset DATABASE_URL
+# Agora usa a URL pooled fintrack_app do secrets.toml.
 python scripts/check_db.py
+unset ADMIN_INITIAL_PASSWORD
 ```
 
-No PowerShell, defina `$env:ADMIN_INITIAL_PASSWORD` antes de rodar `python scripts/init_db.py`.
+No PowerShell, defina `$env:DATABASE_URL` com a conexão direta administrativa e `$env:ADMIN_INITIAL_PASSWORD` antes de rodar `python scripts/init_db.py`. Depois remova `DATABASE_URL` do ambiente para que `scripts/check_db.py` valide a URL pooled em `.streamlit/secrets.toml`.
 
 Os scripts consultam `DATABASE_URL` primeiro e, se ela não estiver definida, procuram `[database].url` em `.streamlit/secrets.toml`. `init_db.py` é idempotente para o esquema e não troca a senha de uma conta `admin` existente. Para uma instalação nova, defina `ADMIN_INITIAL_PASSWORD` antes da primeira execução; ela será a senha temporária do `admin`, que precisará trocá-la no primeiro acesso.
 
-No Neon, crie uma role chamada `fintrack_app` pelo painel e execute `scripts/grant_runtime_permissions.sql` conectado como o proprietário das tabelas. Use a conexão dessa role para o app hospedado. Para futuras migrações, continue usando a conexão administrativa e execute de novo o script de permissões depois de alterações de esquema.
+No Neon, crie a role de aplicação pelo SQL Editor, conectado como proprietário do banco: `CREATE ROLE fintrack_app LOGIN;`. Evite criá-la pelo painel/API do Neon, pois esse fluxo pode conceder associação a `neon_superuser`. Depois execute `scripts/grant_runtime_permissions.sql` como proprietário das tabelas. Se precisar definir ou trocar a senha, use `\password fintrack_app` em uma sessão `psql` administrativa. O Streamlit deve usar a URL pooled dessa role; mantenha a conexão administrativa apenas para migrações. Execute novamente o script de permissões depois de alterações no esquema.
 
 ### 4. Iniciar o app
 
@@ -151,7 +155,7 @@ Uma combinação adequada para uso pessoal com poucos acessos é GitHub privado,
 
 1. Envie o código para um repositório privado no GitHub. Confirme que `.streamlit/secrets.toml`, `.env` e URLs com senhas não estão versionados.
 2. Crie um projeto PostgreSQL no Neon. Use a conexão administrativa somente na sua máquina para executar `scripts/init_db.py` e preparar o esquema. Defina uma senha inicial forte em `ADMIN_INITIAL_PASSWORD` antes de criar a conta `admin`.
-3. Crie a role `fintrack_app` no painel do Neon e rode `scripts/grant_runtime_permissions.sql` usando a conexão administrativa.
+3. No SQL Editor do Neon, conectado como proprietário, crie a role com `CREATE ROLE fintrack_app LOGIN;` e rode `scripts/grant_runtime_permissions.sql` usando a conexão administrativa. Defina a senha com `\password fintrack_app` em `psql` se necessário.
 4. Em `share.streamlit.io`, crie um app apontando para o repositório privado, branch de publicação e `main.py`.
 5. Nos Secrets do app, informe a conexão PostgreSQL copiada do Neon para a role `fintrack_app`. Prefira a URL de conexão com pooling e SSL. O formato aceito pelo projeto é `postgresql+psycopg://...`; as URLs `postgres://` e `postgresql://` do provedor são normalizadas automaticamente.
 
@@ -199,7 +203,7 @@ Os testes de senha, bloqueio e permissões não precisam de um banco real. Os te
 
 ### Estado da última verificação
 
-Em 2026-11-05, as validações manuais de sintaxe, modelos, hash, bloqueio e permissões passaram. `pytest` e a migração real não foram executados: o venv existente apontava para uma instalação de Python 3.11 indisponível, e `.streamlit/secrets.toml` não continha `[database].url`. Recrie o venv e configure a conexão antes de validar contra PostgreSQL.
+Em 2026-11-05, as validações manuais de sintaxe, modelos, hash, bloqueio e permissões passaram. Em 2026-11-07, a conexão Neon também foi validada com `psql` pela URL pooled de `fintrack_app`: `SELECT 1` passou; a role conecta, usa o schema e consulta as tabelas necessárias, sem ser superusuária, sem `BYPASSRLS` e sem permissão para criar objetos. O arquivo `.streamlit/secrets.toml` contém a URL pooled local e continua ignorado pelo Git. `pytest` e `scripts/check_db.py` não foram executados: o Python da Microsoft Store não pôde ser iniciado neste ambiente. Execute-os no seu ambiente virtual local para completar a validação da aplicação.
 
 ## Regras para futuras alterações
 
